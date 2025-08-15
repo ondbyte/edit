@@ -148,8 +148,13 @@ condition:
       const codeLines = obj.split('\n');
       const block = document.createElement('div');
       block.className = 'code-block';
+      // Make the whole block clickable for breakpoint
+      block.style.cursor = 'pointer';
       block.onclick = (e) => {
-        if (e.target === block) toggleBreakpoint(nodeId, block);
+        // Only toggle if click is not on a binding
+        if (!e.target.classList.contains('binding')) {
+          toggleBreakpoint(nodeId, block);
+        }
       };
       block.title = 'Click to toggle breakpoint';
       codeLines.forEach((line, i) => {
