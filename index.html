@@ -61,6 +61,33 @@
     /* Highlight.js override for dark background */
     pre, code { background: none !important; }
     .hljs { background: none !important; }
+    .continue-btn {
+      position: fixed;
+      right: 32px;
+      bottom: 32px;
+      background: #ffd700;
+      color: #222;
+      border: none;
+      border-radius: 50%;
+      width: 60px;
+      height: 60px;
+      font-size: 1.5em;
+      font-weight: bold;
+      box-shadow: 0 2px 8px #000a;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      opacity: 0.95;
+      transition: background 0.2s, color 0.2s;
+    }
+    .continue-btn:disabled {
+      background: #555;
+      color: #aaa;
+      cursor: not-allowed;
+      opacity: 0.7;
+    }
   </style>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/yaml.min.js"></script>
@@ -78,51 +105,125 @@
       2. Click on a code block to set/remove a breakpoint (red highlight).<br>
       3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')</code> in the browser console.<br>
       4. Bindings will appear next to the code line.<br>
-      5. Call <code>clearPaused()</code> to clear paused state.
+      5. Call <code>clearPaused()</code> to clear paused state or use the Continue button.<br>
     </p>
+    <button id="continueBtn" class="continue-btn" style="display:none;" title="Continue">&#9654;</button>
   </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
 <script>
   // --- Mocked file list and content ---
   function getRuleFiles() {
-    return [
-      {
-        name: 'packages/reward/foo.yaml',
-        content: `when:
- data:
-  a: ?a
-  b: ?b
+  return [
+    {
+      name: 'packages/reward/foo.yaml',
+      content: `when:
+  data:
+    a: ?a
+    b: ?b
+    user: ?user
+    amount: ?amount
+    items:
+      - ?item1
+      - ?item2
 condition:
- and:
+  and:
+    - code: |
+        // Check if user is premium
+        var isPremium = user && user.type === "premium";
+        bindings = {isPremium};
+        return isPremium;
+    - code: |
+        // Check if amount is above threshold
+        var threshold = 100;
+        var isBig = amount > threshold;
+        bindings = {isBig, threshold};
+        return isBig;
+    - or:
+        - code: |
+            // Item1 must be "book"
+            return item1 === "book";
+        - code: |
+            // Item2 must be "pen"
+            return item2 === "pen";
+    - not:
+        - code: |
+            // User must not be banned
+            return user && user.status === "banned";
+    - and:
+        - code: |
+            // Nested AND: a must be "foo"
+            return a === "foo";
+        - code: |
+            // Nested AND: b must be "bar"
+            return b === "bar";
+    - code: |
+        // Final check: all items must be strings
+        var allStrings = [item1, item2].every(i => typeof i === "string");
+        bindings = {allStrings};
+        return allStrings;
+actions:
   - code: |
-     if 1+1===2{
-        return true;
-     }
-     return {expectedA:"a",expectedB:"b"};
+      // Grant reward
+      return {reward: "10%_discount", user: user.id};
   - code: |
-     return a === expectedA;
-  - code: |
-     return b === expectedB;
-  - and:
-     - code: true === false
-     - code: x === y
+      // Log event
+      console.log("Reward granted to", user.id);
+      return true;
 `
-      },
-      {
-        name: 'packages/platform/bar.yaml',
-        content: `bar:
+    },
+    {
+      name: 'packages/platform/bar.yaml',
+      content: `bar:
   or:
     - code: |
-        let x = 42
-        let y = 43
-        bindings = {x, y}
-        return x < y
+        let x = 42;
+        let y = 43;
+        bindings = {x, y};
+        return x < y;
     - code: x === y
+    - and:
+        - code: |
+            // Check if x is even
+            return x % 2 === 0;
+        - code: |
+            // Check if y is odd
+            return y % 2 === 1;
+    - not:
+        - code: |
+            // x should not be 0
+            return x === 0;
 `
-      }
-    ];
-  }
+    },
+    {
+      name: 'packages/complex/deep.yaml',
+      content: `deepRule:
+  and:
+    - code: |
+        // Deeply nested logic
+        var arr = [1,2,3,4];
+        var sum = arr.reduce((a,b)=>a+b,0);
+        bindings = {sum};
+        return sum > 5;
+    - or:
+        - code: |
+            // Always true
+            return true;
+        - and:
+            - code: |
+                // Nested AND in OR
+                return "nested" === "nested";
+            - code: |
+                // Another nested
+                return 5 > 2;
+    - not:
+        - code: |
+            // Not block
+            return false;
+`
+    }
+  ];
+}
 
   // --- Directory tree rendering ---
   // Keep a map from file name to <li> element for selection highlighting
@@ -308,7 +409,14 @@ condition:
     }
   }
 
+  // Track the currently paused breakpoint for continue logic
+  let pausedState = null; // {fileName, nodeId}
+
   function toggleBreakpoint(fileName, id, el) {
+    // If this is the currently paused breakpoint, do nothing
+    if (pausedState && pausedState.fileName === fileName && pausedState.nodeId === id) {
+      return;
+    }
     if (!tabBreakpoints[fileName]) tabBreakpoints[fileName] = {};
     if (tabBreakpoints[fileName][id]) {
       delete tabBreakpoints[fileName][id];
@@ -337,7 +445,7 @@ condition:
     if (!nodeMap || !nodeMap[id]) return;
     const block = nodeMap[id].element;
     block.classList.add('paused');
-    block.classList.remove('breakpoint'); // Only show yellow/red when paused
+    // Do not remove breakpoint class, keep both borders if breakpoint is set
     // Remove old bindings
     block.querySelectorAll('.binding').forEach(e => e.remove());
     // For each line, show relevant bindings
@@ -353,6 +461,18 @@ condition:
         lineDiv.appendChild(bindSpan);
       }
     });
+    // Track paused state for continue
+    pausedState = {fileName, nodeId: id};
+    updateContinueBtn();
+
+    // --- Scroll to the paused code block ---
+    setTimeout(() => {
+      // Find the active tab content
+      const tabContent = document.getElementById('tab-content-' + encodeURIComponent(fileName));
+      if (tabContent && block && tabContent.contains(block)) {
+        block.scrollIntoView({behavior: 'smooth', block: 'center'});
+      }
+    }, 0);
   }
 
   function clearPaused() {
@@ -369,7 +489,25 @@ condition:
       });
     });
     document.querySelectorAll('.binding').forEach(e => e.remove());
+    pausedState = null;
+    updateContinueBtn();
   }
+
+  function updateContinueBtn() {
+    const btn = document.getElementById('continueBtn');
+    if (pausedState) {
+      btn.style.display = '';
+      btn.disabled = false;
+    } else {
+      btn.style.display = 'none';
+      btn.disabled = true;
+    }
+  }
+
+  // Continue button logic
+  document.getElementById('continueBtn').onclick = function() {
+    clearPaused();
+  };
 
   // --- Init ---
   function init() {
