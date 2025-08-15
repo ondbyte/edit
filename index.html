@@ -4,113 +4,234 @@
   <meta charset="UTF-8">
   <title>Rulio Rule Debugger</title>
   <style>
-    body { font-family: monospace; background: #222; color: #eee; }
+    body { font-family: monospace; background: #222; color: #eee; margin: 0; }
+    #container { display: flex; height: 100vh; }
+    #fileTree { width: 260px; background: #181818; padding: 10px; overflow-y: auto; border-right: 1px solid #333; }
+    #fileTree ul { list-style: none; padding-left: 16px; }
+    #fileTree li { cursor: pointer; }
+    #fileTree .selected { background: #333; }
+    #debuggerPane { flex: 1; padding: 16px; overflow-y: auto; }
     .rule-node { margin-left: 20px; }
     .breakpoint { color: #e06c75; cursor: pointer; }
-    .code { background: #333; padding: 2px 6px; border-radius: 3px; }
-    .binding { color: #98c379; margin-left: 10px; }
+    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; }
+    .code-line { display: flex; align-items: baseline; }
+    .line-num { color: #555; width: 2em; text-align: right; margin-right: 8px; user-select: none; }
+    .binding { color: #98c379; margin-left: 10px; font-size: 0.95em; }
     .paused { background: #444; }
+    .file-label { color: #61afef; }
   </style>
 </head>
 <body>
-  <h2>Rulio Rule Debugger</h2>
-  <textarea id="yamlInput" rows="16" cols="60">
-foo:
-  and:
+<div id="container">
+  <div id="fileTree"></div>
+  <div id="debuggerPane">
+    <h2>Rulio Rule Debugger</h2>
+    <div id="ruleTree"></div>
+    <p>
+      <b>How to use:</b><br>
+      1. Select a file from the left.<br>
+      2. Click on a code block to set/remove a breakpoint (red highlight).<br>
+      3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})</code> in the browser console.<br>
+      4. Bindings will appear next to the code line.<br>
+      5. Call <code>clearPaused()</code> to clear paused state.
+    </p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+<script>
+  // --- Mocked file list and content ---
+  function getRuleFiles() {
+    return [
+      {
+        name: 'packages/reward/foo.yaml',
+        content: `when:
+ data:
+  a: ?a
+  b: ?b
+condition:
+ and:
+  - code: |
+     if 1+1===2{
+        return true;
+     }
+     return {expectedA:"a",expectedB:"b"};
+  - code: |
+     return a === expectedA;
+  - code: |
+     return b === expectedB;
+  - and:
+     - code: true === false
+     - code: x === y
+`
+      },
+      {
+        name: 'packages/platform/bar.yaml',
+        content: `bar:
+  or:
     - code: |
-          var a = "somthing"
-          var b = "nothing"
-          bindings = {a:a,b:b}
-          return true
-    - code: a===b
-    - or:
-        - code: "what"==="what"
-        - code: "not"==="not"
-  </textarea>
-  <br>
-  <button onclick="loadRules()">Load Rules</button>
-  <div id="ruleTree"></div>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
-  <script>
-    let breakpoints = {}; // {id: true}
-    let nodeMap = {}; // {id: {element, code, ...}}
+        let x = 42
+        let y = 43
+        bindings = {x, y}
+        return x < y
+    - code: x === y
+`
+      }
+    ];
+  }
 
-    function loadRules() {
-      document.getElementById('ruleTree').innerHTML = '';
-      breakpoints = {};
-      nodeMap = {};
-      const yaml = document.getElementById('yamlInput').value;
-      const rules = jsyaml.load(yaml);
-      renderRuleTree(rules, document.getElementById('ruleTree'), []);
-    }
+  // --- Directory tree rendering ---
+  function buildTree(files) {
+    const root = {};
+    files.forEach(f => {
+      const parts = f.name.split('/').filter(Boolean);
+      let node = root;
+      parts.forEach((p, i) => {
+        if (!node[p]) node[p] = (i === parts.length - 1) ? { __file: f } : {};
+        node = node[p];
+      });
+    });
+    return root;
+  }
 
-    function renderRuleTree(obj, parent, path) {
-      if (typeof obj === 'object' && !Array.isArray(obj)) {
-        for (const key in obj) {
-          const nodeId = path.concat([key]).join('.');
-          const div = document.createElement('div');
-          div.className = 'rule-node';
-          div.innerHTML = `<b>${key}</b>:`;
-          parent.appendChild(div);
-          renderRuleTree(obj[key], div, path.concat([key]));
+  function renderTree(node, parent, path = []) {
+    const ul = document.createElement('ul');
+    for (const key in node) {
+      if (key === '__file') continue;
+      const li = document.createElement('li');
+      li.textContent = key;
+      li.className = node[key].__file ? 'file-label' : '';
+      li.onclick = (e) => {
+        e.stopPropagation();
+        document.querySelectorAll('#fileTree .selected').forEach(el => el.classList.remove('selected'));
+        li.classList.add('selected');
+        if (node[key].__file) {
+          loadFile(node[key].__file);
         }
-      } else if (Array.isArray(obj)) {
-        obj.forEach((item, idx) => {
-          renderRuleTree(item, parent, path.concat([idx]));
-        });
-      } else if (typeof obj === 'string') {
-        // code block
-        const nodeId = path.join('.');
-        const span = document.createElement('span');
-        span.className = 'code';
-        span.textContent = obj;
-        span.onclick = () => toggleBreakpoint(nodeId, span);
-        span.title = 'Click to toggle breakpoint';
-        parent.appendChild(span);
-        nodeMap[nodeId] = { element: span, code: obj };
+      };
+      renderTree(node[key], li, path.concat([key]));
+      ul.appendChild(li);
+    }
+    parent.appendChild(ul);
+  }
+
+  // --- Debugger logic ---
+  let breakpoints = {}; // {id: true}
+  let nodeMap = {}; // {id: {element, code, lines, ...}}
+  let currentFile = null;
+
+  function loadFile(file) {
+    currentFile = file;
+    document.getElementById('ruleTree').innerHTML = '';
+    breakpoints = {};
+    nodeMap = {};
+    const rules = jsyaml.load(file.content);
+    renderRuleTree(rules, document.getElementById('ruleTree'), []);
+  }
+
+  function renderRuleTree(obj, parent, path) {
+    if (typeof obj === 'object' && !Array.isArray(obj)) {
+      for (const key in obj) {
+        const nodeId = path.concat([key]).join('.');
+        const div = document.createElement('div');
+        div.className = 'rule-node';
+        div.innerHTML = `<b>${key}</b>:`;
+        parent.appendChild(div);
+        renderRuleTree(obj[key], div, path.concat([key]));
       }
+    } else if (Array.isArray(obj)) {
+      obj.forEach((item, idx) => {
+        renderRuleTree(item, parent, path.concat([idx]));
+      });
+    } else if (typeof obj === 'string') {
+      // code block (may be multiline)
+      const nodeId = path.join('.');
+      const codeLines = obj.split('\n');
+      const block = document.createElement('div');
+      block.className = 'code-block';
+      block.onclick = (e) => {
+        if (e.target === block) toggleBreakpoint(nodeId, block);
+      };
+      block.title = 'Click to toggle breakpoint';
+      codeLines.forEach((line, i) => {
+        const lineDiv = document.createElement('div');
+        lineDiv.className = 'code-line';
+        lineDiv.dataset.line = i;
+        const lineNum = document.createElement('span');
+        lineNum.className = 'line-num';
+        lineNum.textContent = i + 1;
+        const codeSpan = document.createElement('span');
+        codeSpan.textContent = line;
+        codeSpan.style.whiteSpace = 'pre';
+        lineDiv.appendChild(lineNum);
+        lineDiv.appendChild(codeSpan);
+        block.appendChild(lineDiv);
+      });
+      parent.appendChild(block);
+      nodeMap[nodeId] = { element: block, code: obj, lines: codeLines };
     }
+  }
 
-    function toggleBreakpoint(id, el) {
-      if (breakpoints[id]) {
-        delete breakpoints[id];
-        el.classList.remove('breakpoint');
-      } else {
-        breakpoints[id] = true;
-        el.classList.add('breakpoint');
+  function toggleBreakpoint(id, el) {
+    if (breakpoints[id]) {
+      delete breakpoints[id];
+      el.classList.remove('breakpoint');
+    } else {
+      breakpoints[id] = true;
+      el.classList.add('breakpoint');
+    }
+  }
+
+  // Show only bindings used in each line
+  function extractVarsFromLine(line) {
+    // Simple regex for JS identifiers
+    const re = /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g;
+    return Array.from(new Set(line.match(re) || []));
+  }
+
+  // Simulate external call: pause at breakpoint, show bindings per line
+  // Call: pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})
+  function pauseAtBreakpoint(id, bindings) {
+    if (!nodeMap[id]) return;
+    const block = nodeMap[id].element;
+    block.classList.add('paused');
+    // Remove old bindings
+    block.querySelectorAll('.binding').forEach(e => e.remove());
+    // For each line, show relevant bindings
+    const lines = nodeMap[id].lines;
+    block.querySelectorAll('.code-line').forEach((lineDiv, i) => {
+      const line = lines[i];
+      const vars = extractVarsFromLine(line);
+      const shown = vars.filter(v => Object.prototype.hasOwnProperty.call(bindings, v));
+      if (shown.length) {
+        const bindSpan = document.createElement('span');
+        bindSpan.className = 'binding';
+        bindSpan.textContent = shown.map(k => `${k}=${JSON.stringify(bindings[k])}`).join(', ');
+        lineDiv.appendChild(bindSpan);
       }
-    }
+    });
+  }
 
-    // Simulate external call: pause at breakpoint, show bindings
-    // Call this function from browser console:
-    //   pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})
-    function pauseAtBreakpoint(id, bindings) {
-      if (!nodeMap[id]) return;
-      const el = nodeMap[id].element;
-      el.classList.add('paused');
-      // Remove old bindings
-      let old = el.parentNode.querySelector('.binding');
-      if (old) old.remove();
-      // Show new bindings
-      const bindSpan = document.createElement('span');
-      bindSpan.className = 'binding';
-      bindSpan.textContent = Object.entries(bindings).map(([k,v]) => `${k}=${JSON.stringify(v)}`).join(', ');
-      el.after(bindSpan);
-    }
+  function clearPaused() {
+    Object.values(nodeMap).forEach(({element}) => element.classList.remove('paused'));
+    document.querySelectorAll('.binding').forEach(e => e.remove());
+  }
 
-    // Optional: clear all paused states
-    function clearPaused() {
-      Object.values(nodeMap).forEach(({element}) => element.classList.remove('paused'));
-      document.querySelectorAll('.binding').forEach(e => e.remove());
-    }
-  </script>
-  <p>
-    <b>How to use:</b><br>
-    1. Paste your YAML rule and click "Load Rules".<br>
-    2. Click on a code block to set/remove a breakpoint (red highlight).<br>
-    3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})</code> in the browser console.<br>
-    4. Bindings will appear next to the code.<br>
-    5. Call <code>clearPaused()</code> to clear paused state.
-  </p>
+  // --- Init ---
+  function init() {
+    const files = getRuleFiles();
+    const tree = buildTree(files);
+    const fileTreeDiv = document.getElementById('fileTree');
+    fileTreeDiv.innerHTML = '';
+    renderTree(tree, fileTreeDiv);
+    // Auto-select first file
+    if (files.length) loadFile(files[0]);
+    fileTreeDiv.querySelector('li.file-label').classList.add('selected');
+  }
+
+  window.pauseAtBreakpoint = pauseAtBreakpoint;
+  window.clearPaused = clearPaused;
+
+  init();
+</script>
 </body>
 </html>
