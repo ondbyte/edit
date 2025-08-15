@@ -36,18 +36,22 @@
       outline: none;
     }
     .rule-node { margin-left: 20px; }
-    /* Remove color change for breakpoints, use border instead */
+    /* Breakpoint: red border on the left */
     .breakpoint {
-      border-left: 4px solid #e06c75 !important; /* Red for breakpoint */
+      border-left: 4px solid #e06c75 !important;
       background: inherit !important;
       color: inherit !important;
+      box-sizing: border-box;
     }
+    /* Paused: yellow border around, red on the left */
     .paused {
-      border-left: 4px solid #ffd700 !important; /* Yellow for hit breakpoint */
+      border: 2px solid #ffd700 !important;
+      border-left: 6px solid #e06c75 !important;
       background: inherit !important;
       color: inherit !important;
+      box-sizing: border-box;
     }
-    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; border-left: 4px solid transparent; transition: border-color 0.2s; }
+    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; border-left: 4px solid transparent; transition: border-color 0.2s; box-sizing: border-box; }
     .code-line { display: flex; align-items: baseline; }
     .line-num { color: #555; width: 2em; text-align: right; margin-right: 8px; user-select: none; }
     .binding { color: #98c379; margin-left: 10px; font-size: 0.95em; }
@@ -316,13 +320,6 @@ condition:
     }
   }
 
-  // Show only bindings used in each line
-  function extractVarsFromLine(line) {
-    // Simple regex for JS identifiers
-    const re = /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g;
-    return Array.from(new Set(line.match(re) || []));
-  }
-
   // Simulate external call: pause at breakpoint, show bindings per line
   // Call: pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')
   function pauseAtBreakpoint(id, bindings, fileName) {
@@ -340,7 +337,7 @@ condition:
     if (!nodeMap || !nodeMap[id]) return;
     const block = nodeMap[id].element;
     block.classList.add('paused');
-    block.classList.remove('breakpoint'); // Only show yellow when paused
+    block.classList.remove('breakpoint'); // Only show yellow/red when paused
     // Remove old bindings
     block.querySelectorAll('.binding').forEach(e => e.remove());
     // For each line, show relevant bindings
@@ -395,6 +392,13 @@ condition:
   let fileMap = {};
 
   init();
+
+  // Add this function before pauseAtBreakpoint
+  function extractVarsFromLine(line) {
+    // Simple regex for JS identifiers
+    const re = /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g;
+    return Array.from(new Set(line.match(re) || []));
+  }
 </script>
 </body>
 </html>
