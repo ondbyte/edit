@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Rulio Rule Debugger</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/vs2015.min.css">
   <style>
     body { font-family: monospace; background: #222; color: #eee; margin: 0; }
     #container { display: flex; height: 100vh; }
@@ -44,7 +45,13 @@
     .file-label { color: #61afef; }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
+    /* Highlight.js override for dark background */
+    pre, code { background: none !important; }
+    .hljs { background: none !important; }
   </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/yaml.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/javascript.min.js"></script>
 </head>
 <body>
 <div id="container">
@@ -225,7 +232,9 @@ condition:
         const nodeId = path.concat([key]).join('.');
         const div = document.createElement('div');
         div.className = 'rule-node';
-        div.innerHTML = `<b>${key}</b>:`;
+        // Highlight YAML key
+        const keyHtml = hljs.highlight(key + '', {language: 'yaml'}).value;
+        div.innerHTML = `<b><span class="hljs-key">${keyHtml}</span></b>:`;
         parent.appendChild(div);
         renderRuleTree(obj[key], div, path.concat([key]), fileName);
       }
@@ -250,6 +259,8 @@ condition:
       if (tabBreakpoints[fileName] && tabBreakpoints[fileName][nodeId]) {
         block.classList.add('breakpoint');
       }
+      // Highlight the whole code block as JS
+      const highlighted = hljs.highlight(obj, {language: 'javascript'}).value.split('\n');
       codeLines.forEach((line, i) => {
         const lineDiv = document.createElement('div');
         lineDiv.className = 'code-line';
@@ -258,7 +269,7 @@ condition:
         lineNum.className = 'line-num';
         lineNum.textContent = i + 1;
         const codeSpan = document.createElement('span');
-        codeSpan.textContent = line;
+        codeSpan.innerHTML = highlighted[i] || '&nbsp;';
         codeSpan.style.whiteSpace = 'pre';
         lineDiv.appendChild(lineNum);
         lineDiv.appendChild(codeSpan);
