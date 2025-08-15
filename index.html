@@ -10,7 +10,30 @@
     #fileTree ul { list-style: none; padding-left: 16px; }
     #fileTree li { cursor: pointer; }
     #fileTree .selected { background: #333; }
-    #debuggerPane { flex: 1; padding: 16px; overflow-y: auto; }
+    #debuggerPane { flex: 1; padding: 0 16px 16px 16px; overflow-y: auto; }
+    .tabs { display: flex; border-bottom: 1px solid #444; background: #222; }
+    .tab {
+      padding: 6px 18px 6px 10px;
+      background: #222;
+      border: none;
+      border-right: 1px solid #444;
+      color: #eee;
+      cursor: pointer;
+      position: relative;
+      outline: none;
+      display: flex;
+      align-items: center;
+    }
+    .tab.active { background: #333; color: #61afef; }
+    .tab .close-btn {
+      margin-left: 8px;
+      color: #888;
+      cursor: pointer;
+      font-size: 1em;
+      background: none;
+      border: none;
+      outline: none;
+    }
     .rule-node { margin-left: 20px; }
     .breakpoint { color: #e06c75; cursor: pointer; }
     .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; }
@@ -19,19 +42,21 @@
     .binding { color: #98c379; margin-left: 10px; font-size: 0.95em; }
     .paused { background: #444; }
     .file-label { color: #61afef; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
   </style>
 </head>
 <body>
 <div id="container">
   <div id="fileTree"></div>
   <div id="debuggerPane">
-    <h2>Rulio Rule Debugger</h2>
-    <div id="ruleTree"></div>
+    <div class="tabs" id="tabs"></div>
+    <div id="tabContents"></div>
     <p>
       <b>How to use:</b><br>
       1. Select a file from the left.<br>
       2. Click on a code block to set/remove a breakpoint (red highlight).<br>
-      3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})</code> in the browser console.<br>
+      3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')</code> in the browser console.<br>
       4. Bindings will appear next to the code line.<br>
       5. Call <code>clearPaused()</code> to clear paused state.
     </p>
@@ -105,7 +130,7 @@ condition:
         document.querySelectorAll('#fileTree .selected').forEach(el => el.classList.remove('selected'));
         li.classList.add('selected');
         if (node[key].__file) {
-          loadFile(node[key].__file);
+          openTab(node[key].__file);
         }
       };
       renderTree(node[key], li, path.concat([key]));
@@ -114,21 +139,87 @@ condition:
     parent.appendChild(ul);
   }
 
-  // --- Debugger logic ---
-  let breakpoints = {}; // {id: true}
-  let nodeMap = {}; // {id: {element, code, lines, ...}}
-  let currentFile = null;
+  // --- Tab logic ---
+  let openTabs = []; // [{name, content}]
+  let activeTab = null;
+  let tabNodeMaps = {}; // {fileName: nodeMap}
+  let tabBreakpoints = {}; // {fileName: {id: true}}
+  //let fileMap = {}; // {fileName: fileObj}
 
-  function loadFile(file) {
-    currentFile = file;
-    document.getElementById('ruleTree').innerHTML = '';
-    breakpoints = {};
-    nodeMap = {};
-    const rules = jsyaml.load(file.content);
-    renderRuleTree(rules, document.getElementById('ruleTree'), []);
+  function openTab(file) {
+    if (!openTabs.find(f => f.name === file.name)) {
+      openTabs.push(file);
+      tabNodeMaps[file.name] = {};
+      tabBreakpoints[file.name] = {};
+    }
+    activeTab = file.name;
+    renderTabs();
+    renderTabContents();
   }
 
-  function renderRuleTree(obj, parent, path) {
+  function closeTab(fileName) {
+    const idx = openTabs.findIndex(f => f.name === fileName);
+    if (idx !== -1) openTabs.splice(idx, 1);
+    delete tabNodeMaps[fileName];
+    delete tabBreakpoints[fileName];
+    // Switch to another open tab if any
+    if (activeTab === fileName) {
+      if (openTabs.length) {
+        activeTab = openTabs[Math.max(0, idx - 1)].name;
+      } else {
+        activeTab = null;
+      }
+    }
+    renderTabs();
+    renderTabContents();
+  }
+
+  function renderTabs() {
+    const tabsDiv = document.getElementById('tabs');
+    tabsDiv.innerHTML = '';
+    openTabs.forEach(file => {
+      const tab = document.createElement('button');
+      tab.className = 'tab' + (activeTab === file.name ? ' active' : '');
+      tab.textContent = file.name.split('/').pop();
+      tab.title = file.name;
+      tab.onclick = () => {
+        activeTab = file.name;
+        renderTabs();
+        renderTabContents();
+      };
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'close-btn';
+      closeBtn.innerHTML = '&times;';
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeTab(file.name);
+      };
+      tab.appendChild(closeBtn);
+      tabsDiv.appendChild(tab);
+    });
+  }
+
+  function renderTabContents() {
+    const tabContentsDiv = document.getElementById('tabContents');
+    tabContentsDiv.innerHTML = '';
+    openTabs.forEach(file => {
+      const contentDiv = document.createElement('div');
+      contentDiv.className = 'tab-content' + (activeTab === file.name ? ' active' : '');
+      contentDiv.id = 'tab-content-' + encodeURIComponent(file.name);
+      // Render rule tree for this file
+      const ruleTreeDiv = document.createElement('div');
+      ruleTreeDiv.id = 'ruleTree-' + encodeURIComponent(file.name);
+      tabNodeMaps[file.name] = {};
+      tabBreakpoints[file.name] = tabBreakpoints[file.name] || {};
+      const rules = jsyaml.load(file.content);
+      renderRuleTree(rules, ruleTreeDiv, [], file.name);
+      contentDiv.appendChild(ruleTreeDiv);
+      tabContentsDiv.appendChild(contentDiv);
+    });
+  }
+
+  // --- Debugger logic (per tab/file) ---
+  function renderRuleTree(obj, parent, path, fileName) {
     if (typeof obj === 'object' && !Array.isArray(obj)) {
       for (const key in obj) {
         const nodeId = path.concat([key]).join('.');
@@ -136,11 +227,11 @@ condition:
         div.className = 'rule-node';
         div.innerHTML = `<b>${key}</b>:`;
         parent.appendChild(div);
-        renderRuleTree(obj[key], div, path.concat([key]));
+        renderRuleTree(obj[key], div, path.concat([key]), fileName);
       }
     } else if (Array.isArray(obj)) {
       obj.forEach((item, idx) => {
-        renderRuleTree(item, parent, path.concat([idx]));
+        renderRuleTree(item, parent, path.concat([idx]), fileName);
       });
     } else if (typeof obj === 'string') {
       // code block (may be multiline)
@@ -148,15 +239,17 @@ condition:
       const codeLines = obj.split('\n');
       const block = document.createElement('div');
       block.className = 'code-block';
-      // Make the whole block clickable for breakpoint
       block.style.cursor = 'pointer';
       block.onclick = (e) => {
-        // Only toggle if click is not on a binding
         if (!e.target.classList.contains('binding')) {
-          toggleBreakpoint(nodeId, block);
+          toggleBreakpoint(fileName, nodeId, block);
         }
       };
       block.title = 'Click to toggle breakpoint';
+      // Set breakpoint color if already set
+      if (tabBreakpoints[fileName] && tabBreakpoints[fileName][nodeId]) {
+        block.classList.add('breakpoint');
+      }
       codeLines.forEach((line, i) => {
         const lineDiv = document.createElement('div');
         lineDiv.className = 'code-line';
@@ -172,16 +265,17 @@ condition:
         block.appendChild(lineDiv);
       });
       parent.appendChild(block);
-      nodeMap[nodeId] = { element: block, code: obj, lines: codeLines };
+      tabNodeMaps[fileName][nodeId] = { element: block, code: obj, lines: codeLines };
     }
   }
 
-  function toggleBreakpoint(id, el) {
-    if (breakpoints[id]) {
-      delete breakpoints[id];
+  function toggleBreakpoint(fileName, id, el) {
+    if (!tabBreakpoints[fileName]) tabBreakpoints[fileName] = {};
+    if (tabBreakpoints[fileName][id]) {
+      delete tabBreakpoints[fileName][id];
       el.classList.remove('breakpoint');
     } else {
-      breakpoints[id] = true;
+      tabBreakpoints[fileName][id] = true;
       el.classList.add('breakpoint');
     }
   }
@@ -194,9 +288,20 @@ condition:
   }
 
   // Simulate external call: pause at breakpoint, show bindings per line
-  // Call: pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})
-  function pauseAtBreakpoint(id, bindings) {
-    if (!nodeMap[id]) return;
+  // Call: pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')
+  function pauseAtBreakpoint(id, bindings, fileName) {
+    // If file is not open, open it
+    if (!openTabs.find(f => f.name === fileName)) {
+      const file = fileMap[fileName];
+      if (file) openTab(file);
+    }
+    // Switch to the tab
+    activeTab = fileName;
+    renderTabs();
+    renderTabContents();
+    // Now show paused state
+    const nodeMap = tabNodeMaps[fileName];
+    if (!nodeMap || !nodeMap[id]) return;
     const block = nodeMap[id].element;
     block.classList.add('paused');
     // Remove old bindings
@@ -217,24 +322,30 @@ condition:
   }
 
   function clearPaused() {
-    Object.values(nodeMap).forEach(({element}) => element.classList.remove('paused'));
+    Object.keys(tabNodeMaps).forEach(fileName => {
+      Object.values(tabNodeMaps[fileName]).forEach(({element}) => element.classList.remove('paused'));
+    });
     document.querySelectorAll('.binding').forEach(e => e.remove());
   }
 
   // --- Init ---
   function init() {
     const files = getRuleFiles();
+    files.forEach(f => fileMap[f.name] = f);
     const tree = buildTree(files);
     const fileTreeDiv = document.getElementById('fileTree');
     fileTreeDiv.innerHTML = '';
     renderTree(tree, fileTreeDiv);
     // Auto-select first file
-    if (files.length) loadFile(files[0]);
+    if (files.length) openTab(files[0]);
     fileTreeDiv.querySelector('li.file-label').classList.add('selected');
   }
 
   window.pauseAtBreakpoint = pauseAtBreakpoint;
   window.clearPaused = clearPaused;
+
+  // File map for quick lookup
+  let fileMap = {};
 
   init();
 </script>
