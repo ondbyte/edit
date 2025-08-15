@@ -36,12 +36,21 @@
       outline: none;
     }
     .rule-node { margin-left: 20px; }
-    .breakpoint { color: #e06c75; cursor: pointer; }
-    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; }
+    /* Remove color change for breakpoints, use border instead */
+    .breakpoint {
+      border-left: 4px solid #e06c75 !important; /* Red for breakpoint */
+      background: inherit !important;
+      color: inherit !important;
+    }
+    .paused {
+      border-left: 4px solid #ffd700 !important; /* Yellow for hit breakpoint */
+      background: inherit !important;
+      color: inherit !important;
+    }
+    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; border-left: 4px solid transparent; transition: border-color 0.2s; }
     .code-line { display: flex; align-items: baseline; }
     .line-num { color: #555; width: 2em; text-align: right; margin-right: 8px; user-select: none; }
     .binding { color: #98c379; margin-left: 10px; font-size: 0.95em; }
-    .paused { background: #444; }
     .file-label { color: #61afef; }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
@@ -112,6 +121,9 @@ condition:
   }
 
   // --- Directory tree rendering ---
+  // Keep a map from file name to <li> element for selection highlighting
+  let fileTreeLiMap = {}; // {fileName: liElement}
+
   function buildTree(files) {
     const root = {};
     files.forEach(f => {
@@ -132,10 +144,12 @@ condition:
       const li = document.createElement('li');
       li.textContent = key;
       li.className = node[key].__file ? 'file-label' : '';
+      if (node[key].__file) {
+        fileTreeLiMap[node[key].__file.name] = li;
+      }
       li.onclick = (e) => {
         e.stopPropagation();
-        document.querySelectorAll('#fileTree .selected').forEach(el => el.classList.remove('selected'));
-        li.classList.add('selected');
+        highlightFileTreeSelection(node[key].__file ? node[key].__file.name : null);
         if (node[key].__file) {
           openTab(node[key].__file);
         }
@@ -146,12 +160,19 @@ condition:
     parent.appendChild(ul);
   }
 
+  function highlightFileTreeSelection(fileName) {
+    // Remove all .selected
+    document.querySelectorAll('#fileTree .selected').forEach(el => el.classList.remove('selected'));
+    if (fileName && fileTreeLiMap[fileName]) {
+      fileTreeLiMap[fileName].classList.add('selected');
+    }
+  }
+
   // --- Tab logic ---
   let openTabs = []; // [{name, content}]
   let activeTab = null;
   let tabNodeMaps = {}; // {fileName: nodeMap}
   let tabBreakpoints = {}; // {fileName: {id: true}}
-  //let fileMap = {}; // {fileName: fileObj}
 
   function openTab(file) {
     if (!openTabs.find(f => f.name === file.name)) {
@@ -162,6 +183,7 @@ condition:
     activeTab = file.name;
     renderTabs();
     renderTabContents();
+    highlightFileTreeSelection(file.name);
   }
 
   function closeTab(fileName) {
@@ -179,6 +201,7 @@ condition:
     }
     renderTabs();
     renderTabContents();
+    highlightFileTreeSelection(activeTab);
   }
 
   function renderTabs() {
@@ -193,6 +216,7 @@ condition:
         activeTab = file.name;
         renderTabs();
         renderTabContents();
+        highlightFileTreeSelection(file.name);
       };
       const closeBtn = document.createElement('button');
       closeBtn.className = 'close-btn';
@@ -288,6 +312,7 @@ condition:
     } else {
       tabBreakpoints[fileName][id] = true;
       el.classList.add('breakpoint');
+      el.classList.remove('paused'); // Remove paused if present
     }
   }
 
@@ -315,6 +340,7 @@ condition:
     if (!nodeMap || !nodeMap[id]) return;
     const block = nodeMap[id].element;
     block.classList.add('paused');
+    block.classList.remove('breakpoint'); // Only show yellow when paused
     // Remove old bindings
     block.querySelectorAll('.binding').forEach(e => e.remove());
     // For each line, show relevant bindings
@@ -334,7 +360,16 @@ condition:
 
   function clearPaused() {
     Object.keys(tabNodeMaps).forEach(fileName => {
-      Object.values(tabNodeMaps[fileName]).forEach(({element}) => element.classList.remove('paused'));
+      Object.values(tabNodeMaps[fileName]).forEach(({element}) => {
+        element.classList.remove('paused');
+        // Restore breakpoint border if breakpoint is set
+        const nodeId = Object.keys(tabNodeMaps[fileName]).find(id => tabNodeMaps[fileName][id].element === element);
+        if (tabBreakpoints[fileName] && tabBreakpoints[fileName][nodeId]) {
+          element.classList.add('breakpoint');
+        } else {
+          element.classList.remove('breakpoint');
+        }
+      });
     });
     document.querySelectorAll('.binding').forEach(e => e.remove());
   }
@@ -346,10 +381,11 @@ condition:
     const tree = buildTree(files);
     const fileTreeDiv = document.getElementById('fileTree');
     fileTreeDiv.innerHTML = '';
+    fileTreeLiMap = {};
     renderTree(tree, fileTreeDiv);
     // Auto-select first file
     if (files.length) openTab(files[0]);
-    fileTreeDiv.querySelector('li.file-label').classList.add('selected');
+    highlightFileTreeSelection(openTabs.length ? openTabs[0].name : null);
   }
 
   window.pauseAtBreakpoint = pauseAtBreakpoint;
