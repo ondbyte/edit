@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Rulio Rule Debugger</title>
+  <style>
+    body { font-family: monospace; background: #222; color: #eee; }
+    .rule-node { margin-left: 20px; }
+    .breakpoint { color: #e06c75; cursor: pointer; }
+    .code { background: #333; padding: 2px 6px; border-radius: 3px; }
+    .binding { color: #98c379; margin-left: 10px; }
+    .paused { background: #444; }
+  </style>
+</head>
+<body>
+  <h2>Rulio Rule Debugger</h2>
+  <textarea id="yamlInput" rows="16" cols="60">
+foo:
+  and:
+    - code: |
+          var a = "somthing"
+          var b = "nothing"
+          bindings = {a:a,b:b}
+          return true
+    - code: a===b
+    - or:
+        - code: "what"==="what"
+        - code: "not"==="not"
+  </textarea>
+  <br>
+  <button onclick="loadRules()">Load Rules</button>
+  <div id="ruleTree"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+  <script>
+    let breakpoints = {}; // {id: true}
+    let nodeMap = {}; // {id: {element, code, ...}}
+
+    function loadRules() {
+      document.getElementById('ruleTree').innerHTML = '';
+      breakpoints = {};
+      nodeMap = {};
+      const yaml = document.getElementById('yamlInput').value;
+      const rules = jsyaml.load(yaml);
+      renderRuleTree(rules, document.getElementById('ruleTree'), []);
+    }
+
+    function renderRuleTree(obj, parent, path) {
+      if (typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const key in obj) {
+          const nodeId = path.concat([key]).join('.');
+          const div = document.createElement('div');
+          div.className = 'rule-node';
+          div.innerHTML = `<b>${key}</b>:`;
+          parent.appendChild(div);
+          renderRuleTree(obj[key], div, path.concat([key]));
+        }
+      } else if (Array.isArray(obj)) {
+        obj.forEach((item, idx) => {
+          renderRuleTree(item, parent, path.concat([idx]));
+        });
+      } else if (typeof obj === 'string') {
+        // code block
+        const nodeId = path.join('.');
+        const span = document.createElement('span');
+        span.className = 'code';
+        span.textContent = obj;
+        span.onclick = () => toggleBreakpoint(nodeId, span);
+        span.title = 'Click to toggle breakpoint';
+        parent.appendChild(span);
+        nodeMap[nodeId] = { element: span, code: obj };
+      }
+    }
+
+    function toggleBreakpoint(id, el) {
+      if (breakpoints[id]) {
+        delete breakpoints[id];
+        el.classList.remove('breakpoint');
+      } else {
+        breakpoints[id] = true;
+        el.classList.add('breakpoint');
+      }
+    }
+
+    // Simulate external call: pause at breakpoint, show bindings
+    // Call this function from browser console:
+    //   pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})
+    function pauseAtBreakpoint(id, bindings) {
+      if (!nodeMap[id]) return;
+      const el = nodeMap[id].element;
+      el.classList.add('paused');
+      // Remove old bindings
+      let old = el.parentNode.querySelector('.binding');
+      if (old) old.remove();
+      // Show new bindings
+      const bindSpan = document.createElement('span');
+      bindSpan.className = 'binding';
+      bindSpan.textContent = Object.entries(bindings).map(([k,v]) => `${k}=${JSON.stringify(v)}`).join(', ');
+      el.after(bindSpan);
+    }
+
+    // Optional: clear all paused states
+    function clearPaused() {
+      Object.values(nodeMap).forEach(({element}) => element.classList.remove('paused'));
+      document.querySelectorAll('.binding').forEach(e => e.remove());
+    }
+  </script>
+  <p>
+    <b>How to use:</b><br>
+    1. Paste your YAML rule and click "Load Rules".<br>
+    2. Click on a code block to set/remove a breakpoint (red highlight).<br>
+    3. When your engine pauses at a breakpoint, call <code>pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'})</code> in the browser console.<br>
+    4. Bindings will appear next to the code.<br>
+    5. Call <code>clearPaused()</code> to clear paused state.
+  </p>
+</body>
+</html>
