@@ -7,10 +7,16 @@
   <style>
     body { font-family: monospace; background: #222; color: #eee; margin: 0; }
     #container { display: flex; height: 100vh; }
-    #fileTree { width: 260px; background: #181818; padding: 10px; overflow-y: auto; border-right: 1px solid #333; }
-    #fileTree ul { list-style: none; padding-left: 16px; }
-    #fileTree li { cursor: pointer; }
-    #fileTree .selected { background: #333; }
+    #fileTree { width: 260px; min-width: 100px; max-width: 60vw; background: #181818; padding: 10px; overflow-y: auto; border-right: 1px solid #333; }
+    #divider {
+      width: 6px;
+      cursor: col-resize;
+      background: #222;
+      border-right: 1px solid #444;
+      z-index: 10;
+      transition: background 0.2s;
+    }
+    #divider:hover, #divider.dragging { background: #444; }
     #debuggerPane { flex: 1; padding: 0 16px 16px 16px; overflow-y: auto; }
     .tabs { display: flex; border-bottom: 1px solid #444; background: #222; }
     .tab {
@@ -51,11 +57,12 @@
       color: inherit !important;
       box-sizing: border-box;
     }
-    .code-block { background: #333; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; border-left: 4px solid transparent; transition: border-color 0.2s; box-sizing: border-box; }
+    .code-block { background: #222; padding: 4px 8px; border-radius: 3px; display: block; margin-bottom: 4px; border-left: 4px solid transparent; transition: border-color 0.2s; box-sizing: border-box; }
     .code-line { display: flex; align-items: baseline; }
     .line-num { color: #555; width: 2em; text-align: right; margin-right: 8px; user-select: none; }
     .binding { color: #98c379; margin-left: 10px; font-size: 0.95em; }
-    .file-label { color: #61afef; }
+    .file-label { color: #61afef; cursor: pointer; }
+    .selected { background: #333 !important; color: #ffd700 !important; }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
     /* Highlight.js override for dark background */
@@ -96,6 +103,7 @@
 <body>
 <div id="container">
   <div id="fileTree"></div>
+  <div id="divider"></div>
   <div id="debuggerPane">
     <div class="tabs" id="tabs"></div>
     <div id="tabContents"></div>
@@ -355,7 +363,13 @@ actions:
   }
 
   // --- Debugger logic (per tab/file) ---
-  function renderRuleTree(obj, parent, path, fileName) {
+  function renderRuleTree(obj, parent, path, fileName, yamlLineObj) {
+    // yamlLineObj: {line: currentYamlLine, lines: [all yaml lines]}
+    if (!yamlLineObj) {
+      // Prepare YAML lines for line number display
+      const file = fileMap[fileName];
+      yamlLineObj = {line: 0, lines: file.content.split('\n')};
+    }
     if (typeof obj === 'object' && !Array.isArray(obj)) {
       for (const key in obj) {
         const nodeId = path.concat([key]).join('.');
@@ -363,17 +377,20 @@ actions:
         div.className = 'rule-node';
         // Highlight YAML key
         const keyHtml = hljs.highlight(key + '', {language: 'yaml'}).value;
-        div.innerHTML = `<b><span class="hljs-key">${keyHtml}</span></b>:`;
+        // Show YAML line number
+        const yamlLine = yamlLineObj.line + 1;
+        div.innerHTML = `<span class="line-num">${yamlLine}</span> <b><span class="hljs-key">${keyHtml}</span></b>:`;
         parent.appendChild(div);
-        renderRuleTree(obj[key], div, path.concat([key]), fileName);
+        yamlLineObj.line++;
+        renderRuleTree(obj[key], div, path.concat([key]), fileName, yamlLineObj);
       }
     } else if (Array.isArray(obj)) {
       obj.forEach((item, idx) => {
-        renderRuleTree(item, parent, path.concat([idx]), fileName);
+        renderRuleTree(item, parent, path.concat([idx]), fileName, yamlLineObj);
       });
     } else if (typeof obj === 'string') {
       // code block (may be multiline)
-      const nodeId = path.join('.');
+      const nodeId = yamlLineObj.line + 1; // Use YAML line number as id
       const codeLines = obj.split('\n');
       const block = document.createElement('div');
       block.className = 'code-block';
@@ -396,7 +413,7 @@ actions:
         lineDiv.dataset.line = i;
         const lineNum = document.createElement('span');
         lineNum.className = 'line-num';
-        lineNum.textContent = i + 1;
+        lineNum.textContent = (yamlLineObj.line + i + 1);
         const codeSpan = document.createElement('span');
         codeSpan.innerHTML = highlighted[i] || '&nbsp;';
         codeSpan.style.whiteSpace = 'pre';
@@ -406,6 +423,7 @@ actions:
       });
       parent.appendChild(block);
       tabNodeMaps[fileName][nodeId] = { element: block, code: obj, lines: codeLines };
+      yamlLineObj.line += codeLines.length;
     }
   }
 
@@ -429,7 +447,7 @@ actions:
   }
 
   // Simulate external call: pause at breakpoint, show bindings per line
-  // Call: pauseAtBreakpoint('foo.and.0.code', {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')
+  // Call: pauseAtBreakpoint(lineNumber, {a:'somthing',b:'nothing'}, 'packages/reward/foo.yaml')
   function pauseAtBreakpoint(id, bindings, fileName) {
     // If file is not open, open it
     if (!openTabs.find(f => f.name === fileName)) {
@@ -537,6 +555,39 @@ actions:
     const re = /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g;
     return Array.from(new Set(line.match(re) || []));
   }
+
+  // --- Draggable divider logic ---
+  (function() {
+    const divider = document.getElementById('divider');
+    const fileTree = document.getElementById('fileTree');
+    let dragging = false;
+
+    divider.addEventListener('mousedown', function(e) {
+      dragging = true;
+      divider.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      e.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function(e) {
+      if (!dragging) return;
+      // Calculate new width for fileTree
+      const min = 100, max = window.innerWidth * 0.6;
+      let newWidth = e.clientX;
+      if (newWidth < min) newWidth = min;
+      if (newWidth > max) newWidth = max;
+      fileTree.style.width = newWidth + 'px';
+      e.preventDefault();
+    });
+
+    document.addEventListener('mouseup', function(e) {
+      if (dragging) {
+        dragging = false;
+        divider.classList.remove('dragging');
+        document.body.style.cursor = '';
+      }
+    });
+  })();
 </script>
 </body>
 </html>
